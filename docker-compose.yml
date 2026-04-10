@@ -1,0 +1,75 @@
+# Text-to-SQL stack: FastAPI + PostgreSQL + llama.cpp server (GGUF on ./models)
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tts-api
+    depends_on:
+      db:
+        condition: service_healthy
+      llama-server:
+        condition: service_started
+    ports:
+      - "${SERVER_PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: db
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-tts_db}
+      LLAMA_BASE_URL: http://llama-server:8080
+    networks:
+      - tts-network
+
+  db:
+    image: postgres:${POSTGRES_VERSION:-16}-alpine
+    container_name: tts-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tts_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-tts_db}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - tts-network
+
+  llama-server:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: tts-llama
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "${LLAMA_SERVER_HOST_PORT:-8080}:8080"
+    command:
+      - "-m"
+      - "/models/${LLAMA_MODEL_FILE:-model.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "-c"
+      - "${LLAMA_CTX_SIZE:-4096}"
+      - "-n"
+      - "${LLAMA_MAX_TOKENS:-512}"
+    networks:
+      - tts-network
+
+volumes:
+  db-data:
+
+networks:
+  tts-network:
+    driver: bridge
